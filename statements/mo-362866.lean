@@ -17,10 +17,13 @@ and asks what can be proved: an inequality `(1)` for a specific `-1 < q < 0`, va
 `n ≥ n₀` with a suitable `n₀ > 1`, with `|q|` as small as possible.
 
 No answer was posted on MathOverflow when the page and its comments were read on 2026-11-30 UTC.
-The question is cross-posted on Mathematics Stack Exchange (question 3672588), where an accepted
-partial answer shows that the analogue of `(1)` fails for every `0 < q < 1` and that
-`n / L_q(1, …, n) → ∞` for every `-1 < q < 0`, without deriving `(1)`. The answer below (`(1)` holds
-for every `-1 < q < 0`, so `|q|` can be as small as wished) and its proof are this submission's own.
+The question is cross-posted on Mathematics Stack Exchange (question 3672588). There the accepted
+partial answer by mathlove (answer 3697774) shows that the analogue of `(1)` fails for every
+`0 < q < 1`. It also proves `n / L_q(1, …, n) → ∞` for every `-1 < q < 0`, through an explicit
+lower bound asymptotic to `((q + 1) / (-q)) · n^(-q)`. That bound already gives `(1)` quickly
+(`σ(n) ≤ n²`, and `exp` of a power of `n` beats `n³`), but the answer does not state `(1)`. This
+submission states `(1)` for every `-1 < q < 0` (so `|q|` can be as small as wished) and formalizes
+it in Lean; the growth bound it uses is the same idea as in mathlove's answer.
 
 Formalization. `lehmer q n` is `L_q(1, …, n)`, with sums over `k ∈ Finset.Icc 1 n` and real
 powers `(k : ℝ) ^ q`; `σ(n)` is Mathlib's `ArithmeticFunction.sigma 1 n`. The statement says that
