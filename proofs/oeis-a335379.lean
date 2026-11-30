@@ -1,4 +1,7 @@
 import OMAStatements.S_oeis_a335379
+import Mathlib.Algebra.Polynomial.Reverse
+import Mathlib.Algebra.Polynomial.SpecificDegree
+import Mathlib.Algebra.Polynomial.Taylor
 import Mathlib.Tactic.ComputeDegree
 import Mathlib.LinearAlgebra.Matrix.Determinant.Basic
 import Mathlib.LinearAlgebra.Matrix.Permanent
@@ -1585,41 +1588,190 @@ theorem full_geometric_parity (r a b : ℕ) (hr : Odd r) (hr3 : 3 ≤ r)
 end MersenneGeometricParity
 
 
-open OMA.S_oeis_a335379 A335379 in
+namespace MersenneGeometricParity
+open Polynomial Finset A335379
+
+theorem U_translate (a b : ℕ) :
+    (U (ZMod 2) a b).comp (X+1) = U (ZMod 2) b a := by
+  have htwo : (1 : (ZMod 2)[X])+1=0 := by
+    exact CharTwo.add_self_eq_zero _
+  simp only [U,T,add_comp,mul_comp,pow_comp,X_comp,one_comp]
+  rw [add_assoc,htwo,add_zero,mul_comm]
+
+theorem U_irreducible_swap (a b : ℕ) :
+    Irreducible (U (ZMod 2) a b) ↔ Irreducible (U (ZMod 2) b a) := by
+  have h := MulEquiv.irreducible_iff (taylorEquiv (1 : ZMod 2))
+    (x := U (ZMod 2) a b)
+  change Irreducible ((U (ZMod 2) a b).comp (X+C 1)) ↔
+    Irreducible (U (ZMod 2) a b) at h
+  simpa only [map_one,U_translate] using h.symm
+
+theorem U_one_one_irreducible : Irreducible (U (ZMod 2) 1 1) := by
+  apply irreducible_of_degree_le_three_of_not_isRoot
+  · simp [U_degree]
+  · intro z
+    have hz : z=0 ∨ z=1 := by
+      have hh : ∀ z : ZMod 2, z=0 ∨ z=1 := by decide
+      exact hh z
+    rcases hz with rfl | rfl
+    · norm_num [IsRoot,U,T]
+    · norm_num [IsRoot,U,T]
+      decide
+
+theorem qualifying_iff (r n k : ℕ) (hr : r%8=7)
+    (hk : k ∈ Finset.Icc 1 (n-1)) :
+    (Irreducible (U (ZMod 2) k (n-k)) ∧
+      Odd (omega (∑ i ∈ Finset.range r, (U (ZMod 2) k (n-k))^i))) ↔
+    (Irreducible (U (ZMod 2) k (n-k)) ∧
+      (n=2 ∨ (Odd n ∧ (k=2 ∨ k=n-2)))) := by
+  obtain ⟨hk1,hkn⟩ := Finset.mem_Icc.mp hk
+  have ha : 0 < k := by omega
+  have hb : 0 < n-k := by omega
+  have hsum : k+(n-k)=n := by omega
+  have heq : n-k=2 ↔ k=n-2 := by omega
+  by_cases hi : Irreducible (U (ZMod 2) k (n-k))
+  · have hp := (full_geometric_parity r k (n-k)
+      (Nat.odd_iff.mpr (by omega)) (by omega) ha hb
+      (irreducible_not_both_even _ _ hi)).2
+    simpa only [hi,true_and,oddCountCondition,hsum,hr,heq,
+      show ¬(7=3) by decide,show ¬(7=5) by decide,
+      false_and,false_or,true_and] using hp
+  · simp only [hi,false_and]
+
+open Classical in
+theorem exact_count (r n : ℕ) (hr : r%8=7) (hn : 2 ≤ n) :
+    count r n = if n=2 then 1 else
+      if Odd n ∧ Irreducible (U (ZMod 2) 2 (n-2)) then 2 else 0 := by
+  classical
+  have hfilter :
+      (Finset.Icc 1 (n-1)).filter (fun k ↦ Irreducible (U (ZMod 2) k (n-k)) ∧
+        Odd (omega (∑ i ∈ Finset.range r, (U (ZMod 2) k (n-k))^i))) =
+      (Finset.Icc 1 (n-1)).filter (fun k ↦ Irreducible (U (ZMod 2) k (n-k)) ∧
+        (n=2 ∨ (Odd n ∧ (k=2 ∨ k=n-2)))) := by
+    apply Finset.filter_congr
+    intro k hk
+    exact qualifying_iff r n k hr hk
+  unfold count
+  rw [hfilter]
+  by_cases hn2 : n=2
+  · subst n
+    simp only [show Finset.Icc 1 (2-1)={1} by decide,filter_singleton,
+      Nat.reduceSub, true_or, and_true,U_one_one_irreducible,
+      if_true,card_singleton]
+  · rw [if_neg hn2]
+    by_cases hc : Odd n ∧ Irreducible (U (ZMod 2) 2 (n-2))
+    · rw [if_pos hc]
+      have hneq : 2 ≠ n-2 := by
+        have ho := Nat.odd_iff.mp hc.1
+        omega
+      have hset : (Finset.Icc 1 (n-1)).filter
+          (fun k ↦ Irreducible (U (ZMod 2) k (n-k)) ∧
+            (n=2 ∨ (Odd n ∧ (k=2 ∨ k=n-2)))) = {2,n-2} := by
+        ext k
+        simp only [mem_filter,mem_Icc,hn2,false_or,mem_insert,mem_singleton]
+        constructor
+        · exact fun h ↦ h.2.2.2
+        · intro hk
+          refine ⟨⟨by omega,by omega⟩,?_,hc.1,hk⟩
+          rcases hk with rfl | rfl
+          · exact hc.2
+          · rw [show n-(n-2)=2 by omega]
+            exact (U_irreducible_swap 2 (n-2)).mp hc.2
+      rw [hset]
+      simp [hneq]
+    · rw [if_neg hc]
+      apply Finset.card_eq_zero.mpr
+      apply Finset.eq_empty_iff_forall_notMem.mpr
+      intro k hk
+      obtain ⟨hki,hi,ho⟩ := Finset.mem_filter.mp hk
+      rcases ho with h | ⟨ho,hk⟩
+      · exact hn2 h
+      · apply hc
+        refine ⟨ho,?_⟩
+        rcases hk with rfl | rfl
+        · exact hi
+        · rw [show n-(n-2)=2 by omega] at hi
+          exact (U_irreducible_swap (n-2) 2).mp hi
+
+theorem reverse_degree_of_const {K : Type*} [Field K] (P : K[X])
+    (hP : P.coeff 0 ≠ 0) : P.reverse.natDegree=P.natDegree := by
+  rw [reverse_natDegree,natTrailingDegree_eq_zero.mpr (Or.inr hP),Nat.sub_zero]
+
+theorem reverse_reverse_of_const {K : Type*} [Field K] (P : K[X])
+    (hP : P.coeff 0 ≠ 0) : P.reverse.reverse=P := by
+  change (P.reflect P.natDegree).reflect P.reverse.natDegree=P
+  rw [reverse_degree_of_const P hP,reflect_reflect]
+
+theorem reverse_isUnit_iff {K : Type*} [Field K] (P : K[X])
+    (hP : P.coeff 0 ≠ 0) : IsUnit P.reverse ↔ IsUnit P := by
+  have hp : P ≠ 0 := by intro h; simp [h] at hP
+  have hr : P.reverse ≠ 0 := reverse_eq_zero.not.mpr hp
+  rw [isUnit_iff_degree_eq_zero,isUnit_iff_degree_eq_zero,
+    degree_eq_natDegree hr,degree_eq_natDegree hp,reverse_degree_of_const P hP]
+
+theorem reverse_irreducible_of {K : Type*} [Field K] (P : K[X])
+    (hP : P.coeff 0 ≠ 0) (hi : Irreducible P) : Irreducible P.reverse := by
+  refine ⟨fun hu ↦ hi.not_isUnit ((reverse_isUnit_iff P hP).mp hu),?_⟩
+  intro Q R hQR
+  have hconst : Q.coeff 0 * R.coeff 0 ≠ 0 := by
+    rw [← mul_coeff_zero,← hQR,coeff_zero_reverse]
+    exact leadingCoeff_ne_zero.mpr hi.ne_zero
+  have hfac : P=Q.reverse*R.reverse := by
+    rw [← reverse_mul_of_domain,← hQR,reverse_reverse_of_const P hP]
+  rcases hi.isUnit_or_isUnit hfac with hQ | hR
+  · exact Or.inl ((reverse_isUnit_iff Q (mul_ne_zero_iff.mp hconst).1).mp hQ)
+  · exact Or.inr ((reverse_isUnit_iff R (mul_ne_zero_iff.mp hconst).2).mp hR)
+
+theorem reverse_irreducible_iff {K : Type*} [Field K] (P : K[X])
+    (hP : P.coeff 0 ≠ 0) : Irreducible P.reverse ↔ Irreducible P := by
+  refine ⟨fun hi ↦ ?_,reverse_irreducible_of P hP⟩
+  have hh : P.reverse.coeff 0 ≠ 0 := by
+    rw [coeff_zero_reverse]
+    apply leadingCoeff_ne_zero.mpr
+    intro hp
+    simp [hp] at hP
+  simpa only [reverse_reverse_of_const P hP] using reverse_irreducible_of P.reverse hh hi
+
+theorem reverse_U_two (n : ℕ) (hn : 2 ≤ n) :
+    (U (ZMod 2) (n-2) 2).reverse = X^n+X^2+1 := by
+  have hsum : n-2+2=n := by omega
+  have hp : U (ZMod 2) (n-2) 2 = X^n+X^(n-2)+1 := by
+    simp only [U,T,CharTwo.add_sq,one_pow,mul_add,mul_one,← pow_add,hsum]
+  change (U (ZMod 2) (n-2) 2).reflect (U (ZMod 2) (n-2) 2).natDegree=_
+  rw [U_degree,hsum,hp]
+  have hpow (j : ℕ) : (X^j : (ZMod 2)[X]).reflect n = X^(revAt n j) := by
+    simpa only [map_one,one_mul] using (reflect_C_mul_X_pow n j (c := (1 : ZMod 2)))
+  simp only [reflect_add,hpow,revAt_le (le_refl n),Nat.sub_self,pow_zero,
+    revAt_le (Nat.sub_le n 2),show n-(n-2)=2 by omega]
+  have hone : (1 : (ZMod 2)[X]).reflect n = X^n := by
+    simpa only [map_one,one_mul] using reflect_C (1 : ZMod 2) n
+  rw [hone]
+  ring
+
+theorem U_two_irreducible_iff_trinomial (n : ℕ) (hn : 2 < n) :
+    Irreducible (U (ZMod 2) 2 (n-2)) ↔
+      Irreducible (X^n+X^2+1 : (ZMod 2)[X]) := by
+  rw [U_irreducible_swap 2 (n-2)]
+  have hc : (U (ZMod 2) (n-2) 2).coeff 0 ≠ 0 := by
+    simp [U,T,coeff_zero_eq_eval_zero,show n-2 ≠ 0 by omega]
+  rw [← reverse_irreducible_iff _ hc,reverse_U_two n (by omega)]
+
+open Classical in
+theorem exact_count_trinomial (r n : ℕ) (hr : r%8=7) (hn : 2 ≤ n) :
+    count r n = if n=2 then 1 else
+      if Odd n ∧ Irreducible (X^n+X^2+1 : (ZMod 2)[X]) then 2 else 0 := by
+  rw [exact_count r n hr hn]
+  by_cases hh : n=2
+  · simp only [hh,if_true]
+  · rw [if_neg hh,if_neg hh,U_two_irreducible_iff_trinomial n (by omega)]
+
+end MersenneGeometricParity
+
+
+open OMA.S_oeis_a335379 in
 theorem OMA.solution : type_of% @OMA.S_oeis_a335379.main := by
   classical
   intro n hn
-  by_cases htwo : n = 2
-  · subst n
-    unfold a
-    exact (Finset.card_filter_le _ _).trans (by decide)
-  have hlarge : 2 < n := by omega
-  unfold a
-  apply le_trans (Finset.card_le_card (t := {2, n-2}) ?_)
-  · simpa using Finset.card_insert_le 2 ({n-2} : Finset ℕ)
-  intro k hk
-  obtain ⟨hki, hirr, hodd⟩ := Finset.mem_filter.mp hk
-  obtain ⟨hk1, hkn⟩ := Finset.mem_Icc.mp hki
-  have hkpos : 0 < k := by omega
-  have hbpos : 0 < n-k := by omega
-  have hsum : k+(n-k) = n := by omega
-  by_contra hnot
-  have hpair : k ≠ 2 ∧ k ≠ n-2 := by
-    simpa only [Finset.mem_insert, Finset.mem_singleton, not_or] using hnot
-  have hk2 : k ≠ 2 := hpair.1
-  have hb2 : n-k ≠ 2 := by
-    have hh : k ≠ n-2 := hpair.2
-    omega
-  have he := MersenneGeometricParity.even_factors 6 k (n-k) (by decide) hkpos hbpos
-    (by omega) hk2 hb2 (by simpa only [M, MersenneGeometricParity.U, T] using hirr)
-  have hf : MersenneGeometricParity.F (ZMod 2) 6 k (n-k) =
-      phi7 (T (ZMod 2) k (n-k)+1) := by
-    simp [MersenneGeometricParity.F, MersenneGeometricParity.G,
-      MersenneGeometricParity.U, phi7, Polynomial.sum_comp]
-  rw [hf] at he
-  change Even (omega (phi7 (T (ZMod 2) k (n-k)+1))) at he
-  have ho : Odd (omega (phi7 (T (ZMod 2) k (n-k)+1))) := by simpa only [M, T] using hodd
-  obtain ⟨r, hr⟩ := he
-  obtain ⟨s, hs⟩ := ho
-  omega
-
+  have heq : a n = MersenneGeometricParity.count 7 n := rfl
+  rw [heq,MersenneGeometricParity.exact_count_trinomial 7 n (by decide) hn]
+  split_ifs <;> omega
