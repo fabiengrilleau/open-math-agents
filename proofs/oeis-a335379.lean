@@ -1,4 +1,5 @@
 import OMAStatements.S_oeis_a335379
+import Mathlib.Tactic.ComputeDegree
 import Mathlib.LinearAlgebra.Matrix.Determinant.Basic
 import Mathlib.LinearAlgebra.Matrix.Permanent
 import Mathlib.LinearAlgebra.Vandermonde
@@ -17,35 +18,13 @@ import Mathlib.GroupTheory.Perm.Cycle.Type
 import Mathlib.Tactic.Ring
 import Mathlib.Tactic.NormNum
 import Mathlib.Tactic.IntervalCases
-import Mathlib.Tactic.ComputeDegree
-
-/-!
-# OEIS A335379: the uniform bound two
-
-Put `T = X^a * (X+1)^b`. In characteristic two, `Phi_7(T+1) = Phi_7(T)`.
-For the integral lift `H = Phi_7(T)`, with `n = a+b`, we prove
-
-  disc(H) = (-1)^n * 7^(5*n) * sum (A^i * B^(6-i)),
-  A = (-1)^a * a^a * b^b, B = n^n.
-
-Unless `a = 2` or `b = 2`, this discriminant is 1 modulo 8 whenever
-`n > 2` and the Mersenne polynomial is irreducible. The required direction
-of the Stickelberger--Swan theorem is proved below from Vandermonde
-determinants, symmetric polynomials, and Frobenius permutation cycles.
-It forces an even number of distinct irreducible factors. Consequently
-only `k = 2` and `k = n-2` can contribute to the count.
-
-Reference: R. G. Swan, Factorization of polynomials over finite fields,
-Pacific J. Math. 12 (1962), 1099-1106,
-https://msp.org/pjm/1962/12-3/pjm-v12-n3-p27-p.pdf .
--/
 
 /-
 The Leibniz-part lemmas below are adapted from TauCetiProject/TauCeti,
 commit 510426f4bb9bc65a174b97310d795389b2ff62c4,
 TauCeti/LinearAlgebra/Matrix/LeibnizPart.lean.
 Copyright (c) 2026 The Tau Ceti contributors. Apache 2.0.
-The remaining development proves the registered OEIS A335379 bound.
+The remaining development is a working formalization for OEIS A335379.
 -/
 
 namespace Swan
@@ -695,66 +674,208 @@ theorem resultant_comp_monic {K : Type*} [Field K] [IsAlgClosed K]
 
 end Swan
 
+namespace Swan
+open Equiv Equiv.Perm Finset Matrix
+
+theorem odd_perm_of_parts {K : Type*} [Field K] [CharP K 2]
+    {n : ℕ} (v : Fin n → K) (σ : Perm (Fin n))
+    (hσ : ∀ i, v (σ i) = (v i)^2)
+    (hs : (vandermonde v).permanent = 1)
+    (hu : part (vandermonde v) 1 * part (vandermonde v) (-1) = 1) :
+    sign σ = -1 := by
+  have hsum := parts_add (vandermonde v)
+  rw [hs] at hsum
+  have hm : (vandermonde v).map (frobenius K 2) =
+      (vandermonde v).submatrix σ id := by
+    ext i j
+    simp only [Matrix.map_apply, vandermonde_apply, frobenius_def,
+      submatrix_apply, id_eq, hσ]
+    rw [← pow_mul, ← pow_mul, Nat.mul_comm]
+  rcases Int.units_eq_one_or (sign σ) with he | ho
+  · have hh := part_map (frobenius K 2) (vandermonde v) 1
+    rw [hm, part_submatrix, mul_one, he] at hh
+    have hx : (part (vandermonde v) 1)^2 = part (vandermonde v) 1 := by
+      simpa only [frobenius_def] using hh.symm
+    have hz : part (vandermonde v) 1 * (part (vandermonde v) 1 - 1) = 0 := by
+      rw [mul_sub, mul_one, ← pow_two, hx, sub_self]
+    rcases mul_eq_zero.mp hz with hz | hz
+    · simp [hz] at hu
+    · have hfirst : part (vandermonde v) 1 = 1 := sub_eq_zero.mp hz
+      have hsecond : part (vandermonde v) (-1) = 0 := by
+        rw [hfirst] at hsum
+        exact add_left_cancel (hsum.trans (add_zero 1).symm)
+      simp [hsecond] at hu
+  · exact ho
+
+theorem integer_parity_five {s u : ℤ} (h : (s^2 - 4*u) % 8 = 5) :
+    s % 2 = 1 ∧ u % 2 = 1 := by
+  have hs0 := Int.emod_nonneg s (by norm_num : (8 : ℤ) ≠ 0)
+  have hs1 := Int.emod_lt_of_pos s (by norm_num : (0 : ℤ) < 8)
+  have hu0 := Int.emod_nonneg u (by norm_num : (2 : ℤ) ≠ 0)
+  have hu1 := Int.emod_lt_of_pos u (by norm_num : (0 : ℤ) < 2)
+  have hm : (s^2 - 4*u) % 8 = ((s % 8)^2 - 4*(u % 2)) % 8 := by
+    have hh : 4*u % 8 = 4*(u % 2) % 8 := by omega
+    calc
+      _ = (s^2 % 8 - (4*u) % 8) % 8 := Int.sub_emod _ _ _
+      _ = ((s % 8)^2 % 8 - (4*(u % 2)) % 8) % 8 := by
+        rw [hh]
+        congr 2
+        simpa only [pow_two] using Int.mul_emod s s 8
+      _ = _ := (Int.sub_emod _ _ _).symm
+  rw [hm] at h
+  interval_cases hs : s % 8 <;> interval_cases hu : u % 2 <;>
+    norm_num [hs, hu] at h <;> omega
+
+theorem sign_of_discriminant_five {n : ℕ} {K : Type*} [Field K] [CharP K 2]
+    (v : Fin n → K) (σ : Perm (Fin n)) (c : Fin n → ℤ)
+    (hσ : ∀ i, v (σ i) = (v i)^2)
+    (hc : elem v = fun i ↦ (c i : K))
+    (hd : MvPolynomial.aeval c (discPoly n) % 8 = 5) : sign σ = -1 := by
+  have hd' : ((MvPolynomial.aeval c (sumPoly n))^2 -
+      4*(MvPolynomial.aeval c (productPoly n))) % 8 = 5 := by
+    simpa [discPoly] using hd
+  obtain ⟨hs, hu⟩ := integer_parity_five hd'
+  apply odd_perm_of_parts v σ hσ
+  · rw [← eval_sumPoly, hc, ← cast_aeval]
+    rw [CharP.intCast_eq_intCast_mod K 2]
+    norm_num only [Nat.cast_ofNat, hs, Int.cast_one]
+  · rw [← eval_productPoly, hc, ← cast_aeval]
+    rw [CharP.intCast_eq_intCast_mod K 2]
+    norm_num only [Nat.cast_ofNat, hu, Int.cast_one]
+
+theorem injective_of_discriminant_five {K : Type*} [Field K] [CharP K 2] {n : ℕ}
+    (v : Fin n → K) (c : Fin n → ℤ) (hc : elem v = fun i ↦ (c i : K))
+    (hd : MvPolynomial.aeval c (discPoly n) % 8 = 5) : Function.Injective v := by
+  have hpar := integer_parity_five (by
+    simpa only [discPoly, map_sub, map_pow, map_mul, map_ofNat] using hd)
+  have hs : (vandermonde v).permanent = 1 := by
+    rw [← eval_sumPoly, hc, ← cast_aeval, CharP.intCast_eq_intCast_mod K 2]
+    norm_num only [Nat.cast_ofNat, hpar.1, Int.cast_one]
+  apply Matrix.det_vandermonde_ne_zero_iff.mp
+  rw [← parts_sub]
+  have hsum := parts_add (vandermonde v)
+  rw [hs] at hsum
+  simpa only [CharTwo.sub_eq_add, hsum] using (one_ne_zero : (1 : K) ≠ 0)
+
+theorem factor_odd_of_root_data {K : Type*} [Field K] [Algebra (ZMod 2) K] [Finite K]
+    [Normal (ZMod 2) K] [CharP K 2] {n : ℕ}
+    (f : Polynomial (ZMod 2)) (hf : f ≠ 0) (v : Fin n → K)
+    (hv : Function.Injective v) (σ : Perm (Fin n))
+    (hσ : ∀ i, v (σ i) = (v i)^2) (hfix : ∀ i, σ i ≠ i)
+    (hr : ∀ i, Polynomial.aeval (v i) f = 0)
+    (ha : ∀ x : K, Polynomial.aeval x f = 0 → ∃ i, v i = x)
+    (hsp : (f.map (algebraMap (ZMod 2) K)).Splits)
+    (c : Fin n → ℤ) (hc : elem v = fun i ↦ (c i : K))
+    (hd : MvPolynomial.aeval c (discPoly n) % 8 = 5) (hn : Even n) :
+    Odd (UniqueFactorizationMonoid.normalizedFactors f).toFinset.card := by
+  have hs := sign_of_discriminant_five v σ c hσ hc hd
+  have hsupport : σ.support = Finset.univ := by ext i; simp [hfix]
+  rw [sign_of_cycleType, sum_cycleType, hsupport, Finset.card_univ, Fintype.card_fin,
+    card_cycles_eq_card_minpolys v hv σ hσ hfix,
+    minpolys_eq_factors f hf v hr ha hsp] at hs
+  have hh : Odd (n + (UniqueFactorizationMonoid.normalizedFactors f).toFinset.card) :=
+    (neg_one_pow_eq_neg_one_iff_odd (by decide : (-1 : ℤˣ) ≠ 1)).mp hs
+  exact (Nat.odd_add'.mp hh).mpr hn
+
+theorem swan_odd_no_linear_factors (f : Polynomial ℤ) (hf : f.Monic)
+    (hn : Even f.natDegree) (hd : integralDisc f % 8 = 5)
+    (h0 : (f.map (Int.castRingHom (ZMod 2))).eval 0 ≠ 0)
+    (h1 : (f.map (Int.castRingHom (ZMod 2))).eval 1 ≠ 0) :
+    Odd (UniqueFactorizationMonoid.normalizedFactors
+      (f.map (Int.castRingHom (ZMod 2)))).toFinset.card := by
+  classical
+  let bar := f.map (Int.castRingHom (ZMod 2))
+  let K := bar.SplittingField
+  have hbar : bar.Monic := hf.map _
+  have hmap : bar.map (algebraMap (ZMod 2) K) = f.map (Int.castRingHom K) := by
+    rw [Polynomial.map_map]
+    congr 1
+  have hsp : (f.map (Int.castRingHom K)).Splits := by
+    rw [← hmap]
+    exact Polynomial.SplittingField.splits bar
+  have hdeg : (f.map (Int.castRingHom K)).natDegree = f.natDegree := hf.natDegree_map _
+  obtain ⟨v, hv⟩ := multiset_root_vector (f.map (Int.castRingHom K)).roots
+    (hsp.natDegree_eq_card_roots.symm.trans hdeg)
+  have hc := elem_map_roots f hf v hv
+  have hvinj := injective_of_discriminant_five v (coeffVector f) hc hd
+  have hg0 : f.map (Int.castRingHom K) ≠ 0 := (hf.map _).ne_zero
+  have hr (i : Fin f.natDegree) : Polynomial.aeval (v i) bar = 0 := by
+    have hmem : v i ∈ (f.map (Int.castRingHom K)).roots := by
+      rw [← hv]
+      exact Multiset.mem_map.mpr ⟨i, Finset.mem_univ i, rfl⟩
+    have hx := (Polynomial.mem_roots hg0).mp hmem
+    rw [← hmap] at hx
+    simpa using hx
+  have ha (x : K) (hx : Polynomial.aeval x bar = 0) : ∃ i, v i = x := by
+    have hmem : x ∈ (f.map (Int.castRingHom K)).roots := by
+      rw [← hmap]
+      apply (Polynomial.mem_roots (hbar.map _).ne_zero).mpr
+      simpa using hx
+    rw [← hv] at hmem
+    obtain ⟨i, _, hi⟩ := Multiset.mem_map.mp hmem
+    exact ⟨i, hi⟩
+  obtain ⟨σ, hσ⟩ := exists_root_perm bar v hvinj hr ha
+  have hfix (i : Fin f.natDegree) : σ i ≠ i := by
+    intro hi
+    have hx : (v i)^2 = v i := by rw [← hσ i, hi]
+    have hz : v i * (v i - 1) = 0 := by rw [mul_sub, mul_one, ← pow_two, hx, sub_self]
+    rcases mul_eq_zero.mp hz with hx0 | hx1
+    · have hh := hr i
+      rw [hx0] at hh
+      have he := Polynomial.aeval_algebraMap_apply_eq_algebraMap_eval (A := K) (0 : ZMod 2) bar
+      simp only [map_zero] at he
+      rw [he] at hh
+      apply h0
+      apply (algebraMap (ZMod 2) K).injective
+      simpa only [map_zero] using hh
+    · have hx1' : v i = 1 := sub_eq_zero.mp hx1
+      have hh := hr i
+      rw [hx1'] at hh
+      have he := Polynomial.aeval_algebraMap_apply_eq_algebraMap_eval (A := K) (1 : ZMod 2) bar
+      simp only [map_one] at he
+      rw [he] at hh
+      apply h1
+      apply (algebraMap (ZMod 2) K).injective
+      simpa only [map_zero] using hh
+  exact factor_odd_of_root_data bar hbar.ne_zero v hvinj σ hσ hfix hr ha
+    (Polynomial.SplittingField.splits bar) (coeffVector f) hc hd hn
+
+
+theorem squarefree_of_discriminant_residue (f : Polynomial ℤ) (hf : f.Monic)
+    (hd : integralDisc f%8=1 ∨ integralDisc f%8=5) :
+    Squarefree (f.map (Int.castRingHom (ZMod 2))) := by
+  classical
+  let bar := f.map (Int.castRingHom (ZMod 2))
+  let K := bar.SplittingField
+  have hbar : bar.Monic := hf.map _
+  have hmap : bar.map (algebraMap (ZMod 2) K) = f.map (Int.castRingHom K) := by
+    rw [Polynomial.map_map]
+    congr 1
+  have hsp : (f.map (Int.castRingHom K)).Splits := by
+    rw [← hmap]
+    exact Polynomial.SplittingField.splits bar
+  have hdeg : (f.map (Int.castRingHom K)).natDegree = f.natDegree := hf.natDegree_map _
+  obtain ⟨v, hv⟩ := multiset_root_vector (f.map (Int.castRingHom K)).roots
+    (hsp.natDegree_eq_card_roots.symm.trans hdeg)
+  have hc := elem_map_roots f hf v hv
+  have hvinj : Function.Injective v := hd.elim
+    (injective_of_discriminant_residue v (coeffVector f) hc)
+    (injective_of_discriminant_five v (coeffVector f) hc)
+  have hnodup : (f.map (Int.castRingHom K)).roots.Nodup := by
+    rw [← hv]
+    exact Multiset.Nodup.map hvinj Finset.univ.nodup
+  have hsep := (Polynomial.nodup_roots_iff_of_splits (hf.map _).ne_zero hsp).mp hnodup
+  rw [← hmap] at hsep
+  exact ((Polynomial.separable_map (algebraMap (ZMod 2) K)).mp hsep).squarefree
+
+end Swan
+
+
 namespace A335379
 open Polynomial Finset
 
-noncomputable def C7 (R : Type*) [CommRing R] : Polynomial R :=
-  X^6 + X^5 + X^4 + X^3 + X^2 + X + 1
-
-theorem C7_monic (R : Type*) [CommRing R] [Nontrivial R] : (C7 R).Monic := by
-  unfold C7
-  monicity!
-
-theorem C7_degree (R : Type*) [CommRing R] [Nontrivial R] : (C7 R).natDegree = 6 := by
-  unfold C7
-  compute_degree!
-
-theorem C7_derivative (R : Type*) [CommRing R] :
-    (C7 R).derivative = 6*X^5 + 5*X^4 + 4*X^3 + 3*X^2 + 2*X + 1 := by
-  norm_num [C7, derivative_add, derivative_pow, map_ofNat]
-
-theorem C7_derivative_degree (K : Type*) [Field K] [CharZero K] :
-    (C7 K).derivative.natDegree = 5 := by
-  rw [C7_derivative]
-  compute_degree!
-
-theorem C7_derivative_identity (R : Type*) [CommRing R] :
-    (X - 1) * (C7 R).derivative = 7*X^6 - C7 R := by
-  rw [C7_derivative]
-  unfold C7
-  ring
-
-theorem C7_resultant_derivative (K : Type*) [Field K] [CharZero K] :
-    (C7 K).resultant (C7 K).derivative = (7 : K)^5 := by
-  have hp : (C7 K).natDegree ≤ 6 := (C7_degree K).le
-  have hlin : (C7 K).resultant (X-1) 6 1 = 7 := by
-    have hh := resultant_X_sub_C_right (C7 K) 6 (1 : K) hp
-    rw [map_one] at hh
-    norm_num [C7] at hh
-    exact hh
-  have hpow : (C7 K).resultant (7*X^6) 6 6 = (7 : K)^6 := by
-    rw [show (7*X^6 : Polynomial K) = C 7 * X^6 by simp only [map_ofNat],
-      resultant_C_mul_right, resultant_X_pow_right _ _ _ hp]
-    norm_num [C7]
-  have hsub : (C7 K).resultant (7*X^6-C7 K) 6 6 = (7 : K)^6 := by
-    rw [show 7*X^6-C7 K = 7*X^6+C7 K*(-1) by ring,
-      resultant_add_mul_right _ _ (-1) 6 6 (by simp) hp, hpow]
-  have hm := resultant_mul_right (C7 K) (X-1) (C7 K).derivative 6 hp
-  rw [C7_derivative_identity, C7_derivative_degree,
-    show (X-1 : Polynomial K).natDegree = 1 by compute_degree!,
-    hlin] at hm
-  norm_num only at hm
-  rw [hsub] at hm
-  rw [C7_degree, C7_derivative_degree]
-  apply mul_left_cancel₀ (by norm_num : (7 : K) ≠ 0)
-  rw [← hm]
-  ring
-
 noncomputable def T (R : Type*) [CommRing R] (a b : ℕ) : Polynomial R :=
   X^a * (X+1)^b
-
-noncomputable def H (R : Type*) [CommRing R] (a b : ℕ) : Polynomial R :=
-  (C7 R).comp (T R a b)
 
 theorem T_monic (R : Type*) [CommRing R] [Nontrivial R] (a b : ℕ) :
     (T R a b).Monic := (monic_X_pow a).mul ((monic_X_add_C 1).pow b)
@@ -766,20 +887,6 @@ theorem T_degree (R : Type*) [CommRing R] [Nontrivial R] (a b : ℕ) :
   rw [(monic_X_pow a).natDegree_mul ((monic_X_add_C 1).pow b), natDegree_X_pow,
     (monic_X_add_C 1).natDegree_pow, natDegree_X_add_C, mul_one]
 
-theorem H_monic (R : Type*) [CommRing R] [Nontrivial R] (a b : ℕ) (hab : 0 < a+b) :
-    (H R a b).Monic :=
-  (C7_monic R).comp (T_monic R a b) (by rw [T_degree]; omega)
-
-theorem H_degree (R : Type*) [CommRing R] [IsDomain R] (a b : ℕ) :
-    (H R a b).natDegree = 6*(a+b) := by
-  rw [H, natDegree_comp, C7_degree, T_degree]
-
-theorem H_deriv_outer_resultant (K : Type*) [Field K] [CharZero K] [IsAlgClosed K]
-    (a b : ℕ) (hab : 0 < a+b) :
-    (H K a b).resultant ((C7 K).derivative.comp (T K a b)) = (7 : K)^(5*(a+b)) := by
-  rw [H, Swan.resultant_comp_monic _ _ _ (C7_monic K) (T_monic K a b)
-    (by rw [T_degree]; exact hab), C7_resultant_derivative, T_degree, ← pow_mul]
-
 theorem T_derivative (R : Type*) [CommRing R] (a b : ℕ) (ha : 0 < a) (hb : 0 < b) :
     (T R a b).derivative = X^(a-1)*(X+1)^(b-1)*(C (a+b : R)*X+C (a : R)) := by
   obtain ⟨a, rfl⟩ := Nat.exists_eq_succ_of_ne_zero ha.ne'
@@ -788,36 +895,6 @@ theorem T_derivative (R : Type*) [CommRing R] (a b : ℕ) (ha : 0 < a) (hb : 0 <
     derivative_one, add_zero, mul_one, Nat.succ_sub_one]
   simp only [pow_succ, Nat.cast_succ, map_add, map_natCast, map_one]
   ring
-
-theorem H_eval_zero (R : Type*) [CommRing R] (a b : ℕ) (ha : 0 < a) :
-    (H R a b).eval 0 = 1 := by simp [H, T, C7, eval_comp, ha.ne']
-
-theorem H_eval_neg_one (R : Type*) [CommRing R] (a b : ℕ) (hb : 0 < b) :
-    (H R a b).eval (-1) = 1 := by simp [H, T, C7, eval_comp, hb.ne']
-
-theorem H_resultant_X (K : Type*) [Field K] (a b : ℕ) (ha : 0 < a) :
-    (H K a b).resultant X = 1 := by
-  have hh := resultant_X_pow_right (H K a b) (6*(a+b)) 1 (by rw [H_degree])
-  rw [coeff_zero_eq_eval_zero, H_eval_zero K a b ha] at hh
-  rw [pow_one (X : Polynomial K)] at hh
-  norm_num [pow_mul] at hh
-  simpa only [H_degree, natDegree_X, pow_one] using hh
-
-theorem H_resultant_X_add_one (K : Type*) [Field K] (a b : ℕ) (hb : 0 < b) :
-    (H K a b).resultant (X+1) = 1 := by
-  have hh := resultant_X_add_C_right (H K a b) (6*(a+b)) (1 : K)
-    (by rw [H_degree])
-  rw [map_one, H_eval_neg_one K a b hb] at hh
-  norm_num [pow_mul] at hh
-  simpa only [H_degree, show (X+1 : Polynomial K).natDegree = 1 by compute_degree!] using hh
-
-noncomputable def D7 {R : Type*} [CommRing R] (A B : R) : R :=
-  A^6 + A^5*B + A^4*B^2 + A^3*B^3 + A^2*B^4 + A*B^5 + B^6
-
-theorem D7_eval {K : Type*} [Field K] (A B : K) (hB : B ≠ 0) :
-    B^6 * (C7 K).eval (A/B) = D7 A B := by
-  simp only [C7, eval_add, eval_pow, eval_X, eval_one, D7]
-  field_simp
 
 theorem T_eval_critical (K : Type*) [Field K] [CharZero K] (a b : ℕ)
     (hab : 0 < a+b) :
@@ -830,27 +907,6 @@ theorem T_eval_critical (K : Type*) [Field K] [CharZero K] (a b : ℕ)
   congr 1
   rw [neg_eq_neg_one_mul, mul_pow]
 
-theorem H_resultant_linear (K : Type*) [Field K] [CharZero K]
-    (a b : ℕ) (hab : 0 < a+b) :
-    (H K a b).resultant (C (a+b : K)*X+C (a : K)) =
-      D7 ((-1 : K)^a * (a : K)^a * (b : K)^b) ((a+b : K)^(a+b)) := by
-  have hn : (a+b : K) ≠ 0 := by exact_mod_cast hab.ne'
-  have hl : C (a+b : K)*X+C (a : K) =
-      C (a+b : K)*(X-C (-(a : K)/(a+b : K))) := by
-    rw [mul_sub, ← C_mul]
-    field_simp
-    simp only [map_neg, sub_neg_eq_add]
-  have hd : (C (a+b : K)*X+C (a : K)).natDegree = 1 := by
-    compute_degree!
-    omega
-  rw [H_degree, hd, hl, resultant_C_mul_right,
-    resultant_X_sub_C_right _ _ _ (by rw [H_degree])]
-  rw [show (-1 : K)^(6*(a+b)) = 1 by rw [pow_mul]; norm_num]
-  rw [one_mul, H, eval_comp, T_eval_critical K a b hab]
-  have hpow : (a+b : K)^(6*(a+b)) = ((a+b : K)^(a+b))^6 := by
-    rw [← pow_mul, Nat.mul_comm]
-  rw [hpow, D7_eval _ _ (pow_ne_zero _ hn)]
-
 theorem res_mul {K : Type*} [Field K] (f g h : Polynomial K)
     (hg : g ≠ 0) (hh : h ≠ 0) :
     f.resultant (g*h) = f.resultant g * f.resultant h := by
@@ -860,89 +916,6 @@ theorem res_mul {K : Type*} [Field K] (f g h : Polynomial K)
 theorem res_pow {K : Type*} [Field K] (f g : Polynomial K) (hg : g ≠ 0) (m : ℕ) :
     f.resultant (g^m) = (f.resultant g)^m := by
   exact resultant_pow_right _ _ _ _ le_rfl (pow_ne_zero _ (leadingCoeff_ne_zero.mpr hg))
-
-theorem H_resultant_T_derivative (K : Type*) [Field K] [CharZero K]
-    (a b : ℕ) (ha : 0 < a) (hb : 0 < b) :
-    (H K a b).resultant (T K a b).derivative =
-      D7 ((-1 : K)^a * (a : K)^a * (b : K)^b) ((a+b : K)^(a+b)) := by
-  have hab : 0 < a+b := by omega
-  have hn : (a+b : K) ≠ 0 := by exact_mod_cast hab.ne'
-  have hx : (X : Polynomial K) ≠ 0 := X_ne_zero
-  have hx1 : (X+1 : Polynomial K) ≠ 0 := (monic_X_add_C (1 : K)).ne_zero
-  have hlin : (C (a+b : K)*X+C (a : K) : Polynomial K) ≠ 0 := by
-    have hdeg : (C (a+b : K)*X+C (a : K)).natDegree = 1 := by compute_degree!; omega
-    exact ne_zero_of_natDegree_gt (n := 0) (by omega)
-  rw [T_derivative K a b ha hb,
-    res_mul _ _ _ (mul_ne_zero (pow_ne_zero _ hx) (pow_ne_zero _ hx1)) hlin,
-    res_mul _ _ _ (pow_ne_zero _ hx) (pow_ne_zero _ hx1),
-    res_pow _ _ hx, res_pow _ _ hx1,
-    H_resultant_X K a b ha, H_resultant_X_add_one K a b hb,
-    one_pow, one_pow, one_mul, one_mul, H_resultant_linear K a b hab]
-
-theorem H_resultant_derivative (K : Type*) [Field K] [CharZero K] [IsAlgClosed K]
-    (a b : ℕ) (ha : 0 < a) (hb : 0 < b) :
-    (H K a b).resultant (H K a b).derivative =
-      (7 : K)^(5*(a+b)) *
-      D7 ((-1 : K)^a * (a : K)^a * (b : K)^b) ((a+b : K)^(a+b)) := by
-  have hab : 0 < a+b := by omega
-  have hout : ((C7 K).derivative.comp (T K a b)) ≠ 0 := by
-    apply ne_zero_of_natDegree_gt (n := 0)
-    rw [natDegree_comp, C7_derivative_degree, T_degree]
-    omega
-  have hin : (T K a b).derivative ≠ 0 := derivative_ne_zero.mpr (by rw [T_degree]; omega)
-  have hder : (H K a b).derivative =
-      (C7 K).derivative.comp (T K a b) * (T K a b).derivative := by
-    simpa only [H, mul_comm] using derivative_comp (C7 K) (T K a b)
-  rw [hder, res_mul _ _ _ hout hin, H_deriv_outer_resultant K a b hab,
-    H_resultant_T_derivative K a b ha hb]
-
-theorem sign_six_degree (R : Type*) [CommRing R] (n : ℕ) :
-    (-1 : R)^((6*n)*(6*n-1)/2) = (-1 : R)^n := by
-  by_cases hn : n = 0
-  · simp [hn]
-  have he : (6*n)*(6*n-1)/2 = 3*n*(6*n-1) := by
-    rw [show (6*n)*(6*n-1) = (3*n*(6*n-1))*2 by ring, Nat.mul_div_cancel]
-    norm_num
-  rw [neg_one_pow_eq_pow_mod_two, he]
-  have ho : (6*n-1)%2 = 1 := by omega
-  have hp : (3*n*(6*n-1))%2 = n%2 := by simp [Nat.mul_mod, ho]
-  rw [hp, ← neg_one_pow_eq_pow_mod_two]
-
-theorem H_map {R S : Type*} [CommRing R] [CommRing S] (φ : R →+* S) (a b : ℕ) :
-    (H R a b).map φ = H S a b := by
-  simp [H, T, C7, Polynomial.map_comp, Polynomial.map_add, Polynomial.map_mul,
-    Polynomial.map_pow, Polynomial.map_X, Polynomial.map_one]
-
-theorem H_integralDisc (a b : ℕ) (ha : 0 < a) (hb : 0 < b) :
-    Swan.integralDisc (H ℤ a b) =
-      (-1 : ℤ)^(a+b) * 7^(5*(a+b)) *
-      D7 ((-1 : ℤ)^a * (a : ℤ)^a * (b : ℤ)^b) ((a+b : ℤ)^(a+b)) := by
-  have hab : 0 < a+b := by omega
-  rw [Swan.integralDisc_eq_signed_resultant _ (H_monic ℤ a b hab),
-    H_degree, sign_six_degree]
-  have hd : (H ℤ a b).derivative.natDegree = 6*(a+b)-1 := by rw [natDegree_derivative, H_degree]
-  rw [← hd]
-  let K := AlgebraicClosure ℚ
-  have he : (H K a b).natDegree = (H ℤ a b).natDegree := by rw [H_degree, H_degree]
-  have hed : (H K a b).derivative.natDegree = (H ℤ a b).derivative.natDegree := by
-    rw [natDegree_derivative, natDegree_derivative, he]
-  have hr := Polynomial.resultant_map_map (H ℤ a b) (H ℤ a b).derivative
-    (H ℤ a b).natDegree (H ℤ a b).derivative.natDegree (Int.castRingHom K)
-  rw [← Polynomial.derivative_map, H_map, ← he, ← hed,
-    H_resultant_derivative K a b ha hb] at hr
-  rw [he, hed] at hr
-  simp only [Int.coe_castRingHom] at hr
-  apply Int.cast_injective (α := K)
-  rw [Int.cast_mul (α := K), Int.cast_mul (α := K), Int.cast_mul (α := K)]
-  rw [← H_degree ℤ a b, ← hr]
-  dsimp only [K]
-  simp only [D7, Int.cast_add, Int.cast_mul, Int.cast_pow, Int.cast_neg, Int.cast_one,
-    Int.cast_natCast, Int.cast_ofNat]
-  ring
-
-end A335379
-
-namespace A335379
 
 theorem odd_square_eight (m : ℕ) (hm : Odd m) : (m : ZMod 8)^2 = 1 := by
   obtain ⟨t, rfl⟩ := hm
@@ -963,110 +936,657 @@ theorem even_power_eight (m : ℕ) (hm : Even m) (hge : 3 ≤ m) :
 theorem sq_pow_of_sq_one {R : Type*} [Monoid R] {x : R} (hx : x^2 = 1) (m : ℕ) :
     (x^m)^2 = 1 := by rw [pow_right_comm, hx, one_pow]
 
-theorem six_of_sq_one {R : Type*} [Monoid R] {x : R} (hx : x^2 = 1) : x^6 = 1 := by
-  rw [show (6 : ℕ) = 2*3 by decide, pow_mul, hx, one_pow]
-
-theorem odd_power_six_eight (m : ℕ) (hm : Odd m) : ((m : ZMod 8)^m)^6 = 1 :=
-  six_of_sq_one (sq_pow_of_sq_one (odd_square_eight m hm) m)
-
-theorem prefactor_eight (n : ℕ) : (-1 : ZMod 8)^n * 7^(5*n) = 1 := by
-  rw [pow_mul, show (7 : ZMod 8)^5 = -1 by decide, ← mul_pow]
-  norm_num
-
-theorem D7_eight (a b : ℕ) (ha : 0 < a) (hb : 0 < b) (hn : 2 < a+b)
-    (ha2 : a ≠ 2) (hb2 : b ≠ 2) (hne : ¬(Even a ∧ Even b)) :
-    D7 ((-1 : ZMod 8)^a * (a : ZMod 8)^a * (b : ZMod 8)^b)
-      ((a+b : ZMod 8)^(a+b)) = 1 := by
-  by_cases hea : Even a
-  · have hob : Odd b := Nat.not_even_iff_odd.mp (fun h ↦ hne ⟨hea, h⟩)
-    have hga : 3 ≤ a := by have := Nat.even_iff.mp hea; omega
-    have hz := even_power_eight a hea hga
-    have hp := odd_power_six_eight (a+b) (hea.add_odd hob)
-    simpa [D7, hz, Nat.cast_add] using hp
-  · have hoa : Odd a := Nat.not_even_iff_odd.mp hea
-    by_cases heb : Even b
-    · have hgb : 3 ≤ b := by have := Nat.even_iff.mp heb; omega
-      have hz := even_power_eight b heb hgb
-      have hp := odd_power_six_eight (a+b) (hoa.add_even heb)
-      simpa [D7, hz, Nat.cast_add] using hp
-    · have hob : Odd b := Nat.not_even_iff_odd.mp heb
-      have hz := even_power_eight (a+b) (hoa.add_odd hob) (by omega)
-      have hs : ((-1 : ZMod 8)^a * (a : ZMod 8)^a * (b : ZMod 8)^b)^2 = 1 := by
-        rw [mul_pow, mul_pow,
-          sq_pow_of_sq_one (by norm_num : (-1 : ZMod 8)^2 = 1) a,
-          sq_pow_of_sq_one (odd_square_eight a hoa) a,
-          sq_pow_of_sq_one (odd_square_eight b hob) b]
-        simp
-      have hh := six_of_sq_one hs
-      rw [show (a+b : ZMod 8)^(a+b) = 0 by simpa only [Nat.cast_add] using hz]
-      simpa [D7] using hh
-
-theorem H_disc_mod_eight (a b : ℕ) (ha : 0 < a) (hb : 0 < b) (hn : 2 < a+b)
-    (ha2 : a ≠ 2) (hb2 : b ≠ 2) (hne : ¬(Even a ∧ Even b)) :
-    Swan.integralDisc (H ℤ a b) % 8 = 1 := by
-  have hcast : (Swan.integralDisc (H ℤ a b) : ZMod 8) = 1 := by
-    rw [H_integralDisc a b ha hb]
-    unfold D7
-    push_cast
-    have hd := D7_eight a b ha hb hn ha2 hb2 hne
-    rw [D7] at hd
-    simpa [D7, prefactor_eight] using hd
-  have hh := (ZMod.intCast_eq_intCast_iff' (Swan.integralDisc (H ℤ a b)) 1 8).mp hcast
-  simpa using hh
-
 end A335379
 
-namespace A335379
-open Polynomial OMA.S_oeis_a335379
 
-theorem C7_translate : (C7 (ZMod 2)).comp (X+1) = C7 (ZMod 2) := by
-  norm_num [C7]
-  ring_nf
-  have h6 : (6 : Polynomial (ZMod 2)) = 0 := by
-    simpa only [map_ofNat, map_zero] using congrArg (C : ZMod 2 → Polynomial (ZMod 2))
-      (by decide : (6 : ZMod 2) = 0)
-  have h21 : (21 : Polynomial (ZMod 2)) = 1 := by
-    simpa only [map_ofNat, map_one] using congrArg (C : ZMod 2 → Polynomial (ZMod 2))
-      (by decide : (21 : ZMod 2) = 1)
-  have h35 : (35 : Polynomial (ZMod 2)) = 1 := by
-    simpa only [map_ofNat, map_one] using congrArg (C : ZMod 2 → Polynomial (ZMod 2))
-      (by decide : (35 : ZMod 2) = 1)
-  have h7 : (7 : Polynomial (ZMod 2)) = 1 := by
-    simpa only [map_ofNat, map_one] using congrArg (C : ZMod 2 → Polynomial (ZMod 2))
-      (by decide : (7 : ZMod 2) = 1)
-  simp [h6, h21, h35, h7]
+namespace MersenneGeometricParity
+open Polynomial Finset
+open A335379
 
-theorem phi7_eq_H (a b : ℕ) :
-    phi7 (T (ZMod 2) a b+1) = H (ZMod 2) a b := by
-  have hh := congrArg (fun p : Polynomial (ZMod 2) ↦ p.comp (T (ZMod 2) a b)) C7_translate
-  simp only [Polynomial.comp_assoc, Polynomial.add_comp, Polynomial.X_comp,
-    Polynomial.one_comp] at hh
-  rw [H, ← hh]
-  simp [phi7, C7, Finset.sum_range_succ]
+noncomputable def G (R : Type*) [CommRing R] (m : ℕ) : Polynomial R :=
+  ∑ i ∈ Finset.range (m+1), X^i
+
+theorem G_monic (R : Type*) [CommRing R] (m : ℕ) : (G R m).Monic :=
+  monic_geom_sum_X (by omega)
+
+theorem G_degree (R : Type*) [CommRing R] [Nontrivial R] (m : ℕ) :
+    (G R m).natDegree = m := by
+  induction m with
+  | zero => simp [G]
+  | succ m ih =>
+    have he : G R (m+1) = G R m + X^(m+1) := by simp [G, Finset.sum_range_succ]
+    rw [he, natDegree_add_eq_right_of_natDegree_lt (by rw [ih, natDegree_X_pow]; omega),
+      natDegree_X_pow]
+
+theorem G_eval_zero (R : Type*) [CommRing R] (m : ℕ) : (G R m).eval 0 = 1 := by
+  simp [G, eval_finsetSum]
+
+theorem G_eval_one (R : Type*) [CommRing R] (m : ℕ) : (G R m).eval 1 = (m+1 : R) := by
+  simp [G, eval_finsetSum]
+
+theorem G_identity (R : Type*) [CommRing R] (m : ℕ) :
+    (X-1) * G R m = X^(m+1)-1 := by
+  simpa only [G] using mul_geom_sum (X : Polynomial R) (m+1)
+
+theorem G_derivative_identity (R : Type*) [CommRing R] (m : ℕ) :
+    (X-1) * (G R m).derivative = C (m+1 : R)*X^m-G R m := by
+  have h := congrArg Polynomial.derivative (G_identity R m)
+  simp only [derivative_mul, derivative_sub, derivative_X, derivative_one,
+    sub_zero, one_mul, derivative_pow, Nat.add_sub_cancel, mul_one] at h
+  simpa only [Nat.cast_add, Nat.cast_one] using eq_sub_of_add_eq' h
+
+theorem G_resultant_derivative (K : Type*) [Field K] [CharZero K]
+    (m : ℕ) (hm : 0 < m) (he : Even m) :
+    (G K m).resultant (G K m).derivative = (m+1 : K)^(m-1) := by
+  have hp : (G K m).natDegree ≤ m := (G_degree K m).le
+  have hs : (-1 : K)^m = 1 := he.neg_one_pow
+  have hlin : (G K m).resultant (X-1) m 1 = (m+1 : K) := by
+    have hh := resultant_X_sub_C_right (G K m) m (1 : K) hp
+    rw [map_one] at hh
+    simpa only [map_one, G_eval_one, hs, one_mul] using hh
+  have hpow : (G K m).resultant (C (m+1 : K)*X^m) m m = (m+1 : K)^m := by
+    rw [resultant_C_mul_right, resultant_X_pow_right _ _ _ hp]
+    simp [coeff_zero_eq_eval_zero, G_eval_zero, pow_mul, hs]
+  have hsub : (G K m).resultant (C (m+1 : K)*X^m-G K m) m m = (m+1 : K)^m := by
+    rw [show C (m+1 : K)*X^m-G K m = C (m+1 : K)*X^m+G K m*(-1) by ring,
+      resultant_add_mul_right _ _ (-1) m m (by simp) hp, hpow]
+  have hd : (G K m).derivative.natDegree = m-1 := by rw [natDegree_derivative, G_degree]
+  have hh := resultant_mul_right (G K m) (X-1) (G K m).derivative m hp
+  rw [G_derivative_identity, hd,
+    show (X-1 : Polynomial K).natDegree = 1 by compute_degree!, hlin] at hh
+  rw [show 1+(m-1)=m by omega, hsub] at hh
+  rw [G_degree, hd]
+  apply mul_left_cancel₀ (by exact_mod_cast (show m+1 ≠ 0 by omega) : (m+1 : K) ≠ 0)
+  rw [← hh]
+  simpa only [Nat.sub_add_cancel hm] using pow_succ' (m+1 : K) (m-1)
+
+noncomputable def U (R : Type*) [CommRing R] (a b : ℕ) : Polynomial R := T R a b + 1
+
+theorem U_degree (R : Type*) [CommRing R] [Nontrivial R] (a b : ℕ) :
+    (U R a b).natDegree = a+b := by
+  rw [U, ← map_one C, natDegree_add_C, T_degree]
+
+theorem U_monic (R : Type*) [CommRing R] [Nontrivial R] (a b : ℕ) (hab : 0 < a+b) :
+    (U R a b).Monic := by
+  apply (T_monic R a b).add_of_left
+  rw [degree_one]
+  exact natDegree_pos_iff_degree_pos.mp (by rw [T_degree]; exact hab)
+
+noncomputable def F (R : Type*) [CommRing R] (m a b : ℕ) : Polynomial R :=
+  (G R m).comp (U R a b)
+
+theorem F_monic (R : Type*) [CommRing R] [Nontrivial R] (m a b : ℕ) (hab : 0 < a+b) :
+    (F R m a b).Monic :=
+  (G_monic R m).comp (U_monic R a b hab) (by rw [U_degree]; omega)
+
+theorem F_degree (R : Type*) [CommRing R] [IsDomain R] (m a b : ℕ) :
+    (F R m a b).natDegree = m*(a+b) := by rw [F, natDegree_comp, G_degree, U_degree]
+
+theorem F_eval_zero (R : Type*) [CommRing R] (m a b : ℕ) (ha : 0 < a) :
+    (F R m a b).eval 0 = (m+1 : R) := by
+  simp only [F, eval_comp]
+  rw [show (U R a b).eval 0 = 1 by simp [U, T, ha.ne'], G_eval_one]
+
+theorem F_eval_neg_one (R : Type*) [CommRing R] (m a b : ℕ) (hb : 0 < b) :
+    (F R m a b).eval (-1) = (m+1 : R) := by
+  simp only [F, eval_comp]
+  rw [show (U R a b).eval (-1) = 1 by simp [U, T, hb.ne'], G_eval_one]
+
+noncomputable def D {R : Type*} [CommRing R] (m : ℕ) (A B : R) : R :=
+  ∑ i ∈ Finset.range (m+1), (A+B)^i * B^(m-i)
+
+theorem D_eval {K : Type*} [Field K] (m : ℕ) (A B : K) (hB : B ≠ 0) :
+    B^m * (G K m).eval ((A+B)/B) = D m A B := by
+  simp only [G, D, eval_finsetSum, eval_pow, eval_X, Finset.mul_sum]
+  apply Finset.sum_congr rfl
+  intro i hi
+  have hi' : i ≤ m := by simpa only [Finset.mem_range, Nat.lt_succ_iff] using hi
+  rw [div_pow, ← mul_div_assoc]
+  apply (div_eq_iff (pow_ne_zero i hB)).2
+  rw [mul_assoc, ← pow_add, Nat.sub_add_cancel hi']
   ring
 
+theorem F_resultant_linear (K : Type*) [Field K] [CharZero K]
+    (m a b : ℕ) (he : Even m) (hab : 0 < a+b) :
+    (F K m a b).resultant (C (a+b : K)*X+C (a : K)) =
+      D m ((-1 : K)^a * (a : K)^a * (b : K)^b) ((a+b : K)^(a+b)) := by
+  have hn : (a+b : K) ≠ 0 := by exact_mod_cast hab.ne'
+  have hl : C (a+b : K)*X+C (a : K) =
+      C (a+b : K)*(X-C (-(a : K)/(a+b : K))) := by
+    rw [mul_sub, ← C_mul]
+    field_simp
+    simp only [map_neg, sub_neg_eq_add]
+  have hd : (C (a+b : K)*X+C (a : K)).natDegree = 1 := by compute_degree!; omega
+  rw [F_degree, hd, hl, resultant_C_mul_right,
+    resultant_X_sub_C_right _ _ _ (by rw [F_degree]), (he.mul_right (a+b)).neg_one_pow,
+    one_mul, F, eval_comp]
+  have hu : (U K a b).eval (-(a : K)/(a+b : K)) =
+      (((-1 : K)^a * (a : K)^a * (b : K)^b)+(a+b : K)^(a+b))/(a+b : K)^(a+b) := by
+    rw [U, eval_add, eval_one, T_eval_critical K a b hab, div_add_one (pow_ne_zero _ hn)]
+  rw [hu, show (a+b : K)^(m*(a+b)) = ((a+b : K)^(a+b))^m by
+    rw [← pow_mul, Nat.mul_comm], D_eval _ _ _ (pow_ne_zero _ hn)]
+
+theorem F_resultant_T_derivative (K : Type*) [Field K] [CharZero K]
+    (m a b : ℕ) (he : Even m) (ha : 0 < a) (hb : 0 < b) :
+    (F K m a b).resultant (T K a b).derivative =
+      (m+1 : K)^(a-1+b-1) *
+      D m ((-1 : K)^a * (a : K)^a * (b : K)^b) ((a+b : K)^(a+b)) := by
+  have hab : 0 < a+b := by omega
+  have hn : (a+b : K) ≠ 0 := by exact_mod_cast hab.ne'
+  have hx : (X : Polynomial K) ≠ 0 := X_ne_zero
+  have hx1 : (X+1 : Polynomial K) ≠ 0 := (monic_X_add_C (1 : K)).ne_zero
+  have hlin : (C (a+b : K)*X+C (a : K) : Polynomial K) ≠ 0 := by
+    have hd : (C (a+b : K)*X+C (a : K)).natDegree = 1 := by compute_degree!; omega
+    exact ne_zero_of_natDegree_gt (n := 0) (by omega)
+  have hxval : (F K m a b).resultant X = (m+1 : K) := by
+    have hh := resultant_X_pow_right (F K m a b) (m*(a+b)) 1 (by rw [F_degree])
+    rw [coeff_zero_eq_eval_zero, F_eval_zero K m a b ha] at hh
+    rw [pow_one (X : Polynomial K)] at hh
+    simpa only [F_degree, natDegree_X, pow_one, (he.mul_right (a+b)).neg_one_pow,
+      mul_one, one_mul] using hh
+  have hx1val : (F K m a b).resultant (X+1) = (m+1 : K) := by
+    have hh := resultant_X_add_C_right (F K m a b) (m*(a+b)) (1 : K) (by rw [F_degree])
+    rw [map_one, F_eval_neg_one K m a b hb, (he.mul_right (a+b)).neg_one_pow, one_mul] at hh
+    simpa only [F_degree, show (X+1 : Polynomial K).natDegree = 1 by compute_degree!] using hh
+  rw [T_derivative K a b ha hb,
+    res_mul _ _ _ (mul_ne_zero (pow_ne_zero _ hx) (pow_ne_zero _ hx1)) hlin,
+    res_mul _ _ _ (pow_ne_zero _ hx) (pow_ne_zero _ hx1), res_pow _ _ hx, res_pow _ _ hx1,
+    hxval, hx1val, F_resultant_linear K m a b he hab, ← pow_add,
+    show a-1+(b-1)=a-1+b-1 by omega]
+
+theorem F_resultant_derivative (K : Type*) [Field K] [CharZero K] [IsAlgClosed K]
+    (m a b : ℕ) (hm : 1 < m) (he : Even m) (ha : 0 < a) (hb : 0 < b) :
+    (F K m a b).resultant (F K m a b).derivative =
+      (m+1 : K)^(m*(a+b)-2) *
+      D m ((-1 : K)^a * (a : K)^a * (b : K)^b) ((a+b : K)^(a+b)) := by
+  have hab : 0 < a+b := by omega
+  have hd : (G K m).derivative.natDegree = m-1 := by rw [natDegree_derivative, G_degree]
+  have hout : ((G K m).derivative.comp (U K a b)) ≠ 0 := by
+    apply ne_zero_of_natDegree_gt (n := 0)
+    rw [natDegree_comp, hd, U_degree]
+    exact Nat.mul_pos (by omega) hab
+  have hin : (T K a b).derivative ≠ 0 := derivative_ne_zero.mpr (by rw [T_degree]; omega)
+  have hder : (F K m a b).derivative =
+      (G K m).derivative.comp (U K a b) * (T K a b).derivative := by
+    simp only [F, derivative_comp, U, derivative_add, derivative_one, add_zero, mul_comm]
+  have houtval : (F K m a b).resultant ((G K m).derivative.comp (U K a b)) =
+      (m+1 : K)^((m-1)*(a+b)) := by
+    rw [F, Swan.resultant_comp_monic _ _ _ (G_monic K m) (U_monic K a b hab)
+      (by rw [U_degree]; exact hab), G_resultant_derivative K m (by omega) he,
+      U_degree, ← pow_mul]
+  rw [hder, res_mul _ _ _ hout hin, houtval,
+    F_resultant_T_derivative K m a b he ha hb, ← mul_assoc, ← pow_add]
+  congr 2
+  rw [Nat.sub_mul, one_mul]
+  have hmn : a+b ≤ m*(a+b) := Nat.le_mul_of_pos_left _ (by omega)
+  omega
+
+theorem F_map {R S : Type*} [CommRing R] [CommRing S] (φ : R →+* S) (m a b : ℕ) :
+    (F R m a b).map φ = F S m a b := by
+  simp [F, G, U, T, Polynomial.map_add, Polynomial.map_mul,
+    Polynomial.map_pow, Polynomial.map_X, Polynomial.map_one, Polynomial.map_sum]
+
+theorem F_integralDisc (m a b : ℕ) (hm : 1 < m) (he : Even m) (ha : 0 < a) (hb : 0 < b) :
+    Swan.integralDisc (F ℤ m a b) =
+      (-1 : ℤ)^((m*(a+b))*(m*(a+b)-1)/2) * (m+1)^(m*(a+b)-2) *
+      D m ((-1 : ℤ)^a * (a : ℤ)^a * (b : ℤ)^b) ((a+b : ℤ)^(a+b)) := by
+  have hab : 0 < a+b := by omega
+  rw [Swan.integralDisc_eq_signed_resultant _ (F_monic ℤ m a b hab), F_degree]
+  have hd : (F ℤ m a b).derivative.natDegree = m*(a+b)-1 := by
+    rw [natDegree_derivative, F_degree]
+  rw [← hd]
+  let K := AlgebraicClosure ℚ
+  have hd0 : (F K m a b).natDegree = (F ℤ m a b).natDegree := by rw [F_degree, F_degree]
+  have hd1 : (F K m a b).derivative.natDegree = (F ℤ m a b).derivative.natDegree := by
+    rw [natDegree_derivative, natDegree_derivative, hd0]
+  have hr := Polynomial.resultant_map_map (F ℤ m a b) (F ℤ m a b).derivative
+    (F ℤ m a b).natDegree (F ℤ m a b).derivative.natDegree (Int.castRingHom K)
+  rw [← Polynomial.derivative_map, F_map, ← hd0, ← hd1,
+    F_resultant_derivative K m a b hm he ha hb] at hr
+  rw [hd0, hd1] at hr
+  simp only [Int.coe_castRingHom] at hr
+  apply Int.cast_injective (α := K)
+  rw [Int.cast_mul (α := K), Int.cast_mul (α := K), Int.cast_mul (α := K)]
+  rw [← F_degree ℤ m a b, ← hr]
+  dsimp only [K]
+  simp only [D, Int.cast_add, Int.cast_mul, Int.cast_pow, Int.cast_neg, Int.cast_one,
+    Int.cast_natCast, Int.cast_sum, F_degree]
+  ring
+
+theorem D_zero_left {R : Type*} [CommRing R] (m : ℕ) (B : R) :
+    D m 0 B = (m+1 : R)*B^m := by
+  unfold D
+  simp only [zero_add]
+  have hh : ∀ i ∈ Finset.range (m+1), B^i*B^(m-i)=B^m := by
+    intro i hi
+    rw [← pow_add, Nat.add_sub_of_le (by simpa only [Finset.mem_range, Nat.lt_succ_iff] using hi)]
+  simp only [Finset.sum_congr rfl hh, Finset.sum_const, Finset.card_range, nsmul_eq_mul,
+    Nat.cast_add, Nat.cast_one]
+
+theorem D_zero_right {R : Type*} [CommRing R] (m : ℕ) (A : R) : D m A 0 = A^m := by
+  unfold D
+  rw [Finset.sum_eq_single m]
+  · simp
+  · intro i hi him
+    have hi' : i < m := by have := Finset.mem_range.mp hi; omega
+    simp [zero_pow (show m-i ≠ 0 by omega)]
+  · simp
+
+theorem sign_degree {R : Type*} [CommRing R] (m n : ℕ) (hm : m % 8 = 6) (hn : 0 < n) :
+    (-1 : R)^((m*n)*(m*n-1)/2) = (-1 : R)^n := by
+  have hm2 : m = 2*(m/2) := by omega
+  have hhalf : (m/2)%2 = 1 := by omega
+  have hprod : (m*n-1)%2 = 1 := by
+    have hmod : (m*n)%2 = 0 := by
+      rw [Nat.mul_mod, show m%2=0 by omega]
+      simp
+    have hpos : 0 < m*n := Nat.mul_pos (by omega) hn
+    omega
+  have hdiv : (m*n)*(m*n-1)/2 = ((m/2)*n)*(m*n-1) := by
+    conv_lhs => lhs; lhs; lhs; rw [hm2]
+    rw [show (2*(m/2)*n)*(m*n-1) = (((m/2)*n)*(m*n-1))*2 by ring,
+      Nat.mul_div_cancel]
+    norm_num
+  rw [neg_one_pow_eq_pow_mod_two, hdiv]
+  simp only [Nat.mul_mod, hhalf, hprod, one_mul, mul_one, Nat.mod_mod]
+  rw [← neg_one_pow_eq_pow_mod_two]
+
+theorem exponent_even (m n : ℕ) (he : Even m) : Even (m*n-2) := by
+  rw [Nat.even_iff]
+  have hh : (m*n)%2 = 0 := Nat.even_iff.mp (he.mul_right n)
+  omega
+
+theorem even_power_of_square_one {R : Type*} [Monoid R] {x : R} (hx : x^2=1)
+    (m : ℕ) (hm : Even m) : x^m=1 := by
+  obtain ⟨k, rfl⟩ := hm
+  rw [show k+k=2*k by omega, pow_mul, hx, one_pow]
+
+theorem F_disc_mod_eight (m a b : ℕ) (hm : m%8=6) (ha : 0 < a) (hb : 0 < b)
+    (hn : 2 < a+b) (ha2 : a≠2) (hb2 : b≠2) (hne : ¬(Even a ∧ Even b)) :
+    Swan.integralDisc (F ℤ m a b) % 8 = 1 := by
+  have he : Even m := Nat.even_iff.mpr (by omega)
+  have hr : (m+1 : ZMod 8) = -1 := by
+    have hh : ((m+1 : ℕ) : ZMod 8) = (7 : ℕ) :=
+      (ZMod.natCast_eq_natCast_iff' _ _ _).mpr (by omega)
+    simpa only [Nat.cast_add, Nat.cast_one, Nat.cast_ofNat,
+      show (7 : ZMod 8) = -1 by decide] using hh
+  have hpref : (m+1 : ZMod 8)^(m*(a+b)-2) = 1 := by
+    rw [hr]
+    exact (exponent_even m (a+b) he).neg_one_pow
+  have hsign : (-1 : ZMod 8)^((m*(a+b))*(m*(a+b)-1)/2) = (-1 : ZMod 8)^(a+b) :=
+    sign_degree m (a+b) hm (by omega)
+  have hh : (-1 : ZMod 8)^(a+b) *
+      D m ((-1 : ZMod 8)^a * (a : ZMod 8)^a * (b : ZMod 8)^b)
+        ((a+b : ZMod 8)^(a+b)) = 1 := by
+    by_cases hea : Even a
+    · have hob : Odd b := Nat.not_even_iff_odd.mp (fun h ↦ hne ⟨hea,h⟩)
+      have hodd : Odd (a+b) := hea.add_odd hob
+      have hz := even_power_eight a hea (by have := Nat.even_iff.mp hea; omega)
+      have hsq := sq_pow_of_sq_one (odd_square_eight (a+b) hodd) (a+b)
+      have hp := even_power_of_square_one hsq m he
+      rw [hz, mul_zero, zero_mul, D_zero_left, hodd.neg_one_pow]
+      rw [show ((a+b : ZMod 8)^(a+b))^m=1 by simpa only [Nat.cast_add] using hp, hr]
+      norm_num
+    · have hoa : Odd a := Nat.not_even_iff_odd.mp hea
+      by_cases heb : Even b
+      · have hodd : Odd (a+b) := hoa.add_even heb
+        have hz := even_power_eight b heb (by have := Nat.even_iff.mp heb; omega)
+        have hsq := sq_pow_of_sq_one (odd_square_eight (a+b) hodd) (a+b)
+        have hp := even_power_of_square_one hsq m he
+        rw [hz, mul_zero, D_zero_left, hodd.neg_one_pow]
+        rw [show ((a+b : ZMod 8)^(a+b))^m=1 by simpa only [Nat.cast_add] using hp, hr]
+        norm_num
+      · have hob : Odd b := Nat.not_even_iff_odd.mp heb
+        have hsum : Even (a+b) := hoa.add_odd hob
+        have hz := even_power_eight (a+b) hsum (by omega)
+        have hsq : ((-1 : ZMod 8)^a*(a : ZMod 8)^a*(b : ZMod 8)^b)^2=1 := by
+          rw [mul_pow, mul_pow,
+            sq_pow_of_sq_one (by norm_num : (-1 : ZMod 8)^2=1) a,
+            sq_pow_of_sq_one (odd_square_eight a hoa) a,
+            sq_pow_of_sq_one (odd_square_eight b hob) b]
+          simp
+        rw [show (a+b : ZMod 8)^(a+b)=0 by simpa only [Nat.cast_add] using hz,
+          D_zero_right, hsum.neg_one_pow, one_mul]
+        exact even_power_of_square_one hsq m he
+  have hc : (Swan.integralDisc (F ℤ m a b) : ZMod 8)=1 := by
+    rw [F_integralDisc m a b (by omega) he ha hb]
+    unfold D
+    push_cast
+    rw [hsign, hpref, mul_one]
+    exact hh
+  have hmod := (ZMod.intCast_eq_intCast_iff' (Swan.integralDisc (F ℤ m a b)) 1 8).mp hc
+  simpa using hmod
+
+noncomputable def omega (P : (ZMod 2)[X]) : ℕ :=
+  (UniqueFactorizationMonoid.normalizedFactors P).toFinset.card
+
 theorem irreducible_not_both_even (a b : ℕ)
-    (hirr : Irreducible (T (ZMod 2) a b+1)) : ¬(Even a ∧ Even b) := by
-  rintro ⟨⟨c, rfl⟩, ⟨d, rfl⟩⟩
-  have hs : T (ZMod 2) (c+c) (d+d)+1 = (T (ZMod 2) c d+1)^2 := by
-    simp only [T, pow_add, mul_pow, CharTwo.add_sq, one_pow]
+    (hirr : Irreducible (U (ZMod 2) a b)) : ¬(Even a ∧ Even b) := by
+  rintro ⟨⟨c,rfl⟩,⟨d,rfl⟩⟩
+  have hs : U (ZMod 2) (c+c) (d+d)=(T (ZMod 2) c d+1)^2 := by
+    simp only [U,T,pow_add,mul_pow,CharTwo.add_sq,one_pow]
     ring
   rw [hs] at hirr
   exact not_irreducible_pow (by decide : (2 : ℕ) ≠ 1) hirr
 
-theorem even_omega_unless_exponents_two (a b : ℕ) (ha : 0 < a) (hb : 0 < b)
-    (hn : 2 < a+b) (ha2 : a ≠ 2) (hb2 : b ≠ 2)
-    (hirr : Irreducible (T (ZMod 2) a b+1)) :
-    Even (omega (phi7 (T (ZMod 2) a b+1))) := by
-  have hd := H_disc_mod_eight a b ha hb hn ha2 hb2 (irreducible_not_both_even a b hirr)
-  have hh := Swan.swan_no_linear_factors (H ℤ a b) (H_monic ℤ a b (by omega))
-    (by rw [H_degree]; exact Even.mul_right (by decide : Even (6 : ℕ)) (a+b)) hd
-    (by rw [H_map, H_eval_zero (ZMod 2) a b ha]; exact one_ne_zero)
-    (by rw [H_map, ← show (-1 : ZMod 2) = 1 by decide,
-      H_eval_neg_one (ZMod 2) a b hb]; exact one_ne_zero)
-  simpa only [omega, phi7_eq_H, H_map] using hh
+theorem even_factors (m a b : ℕ) (hm : m%8=6) (ha : 0 < a) (hb : 0 < b)
+    (hn : 2 < a+b) (ha2 : a≠2) (hb2 : b≠2)
+    (hirr : Irreducible (U (ZMod 2) a b)) : Even (omega (F (ZMod 2) m a b)) := by
+  have he : Even m := Nat.even_iff.mpr (by omega)
+  have hr : (m+1 : ZMod 2)=1 := by
+    have hh : ((m+1 : ℕ) : ZMod 2)=(1 : ℕ) :=
+      (ZMod.natCast_eq_natCast_iff' _ _ _).mpr (by omega)
+    simpa only [Nat.cast_add, Nat.cast_one] using hh
+  have hd := F_disc_mod_eight m a b hm ha hb hn ha2 hb2 (irreducible_not_both_even a b hirr)
+  have hs := Swan.swan_no_linear_factors (F ℤ m a b) (F_monic ℤ m a b (by omega))
+    (by rw [F_degree]; exact he.mul_right (a+b)) hd
+    (by rw [F_map,F_eval_zero (ZMod 2) m a b ha,hr]; exact one_ne_zero)
+    (by rw [F_map,← show (-1 : ZMod 2)=1 by decide,F_eval_neg_one (ZMod 2) m a b hb,hr]
+        exact one_ne_zero)
+  simpa only [omega,F_map] using hs
 
-theorem bound : ∀ n : ℕ, 2 ≤ n → a n ≤ 2 := by
+open Classical in
+noncomputable def count (r n : ℕ) : ℕ :=
+  ((Finset.Icc 1 (n-1)).filter (fun k ↦ Irreducible (U (ZMod 2) k (n-k)) ∧
+    Odd (omega (∑ i ∈ Finset.range r, (U (ZMod 2) k (n-k))^i)))).card
+
+theorem bound (r n : ℕ) (hr : r%8=7) (hn : 2 ≤ n) : count r n ≤ 2 := by
+  classical
+  by_cases htwo : n=2
+  · subst n
+    exact (Finset.card_filter_le _ _).trans (by decide)
+  have hm : (r-1)%8=6 := by omega
+  have hlarge : 2 < n := by omega
+  unfold count
+  apply le_trans (Finset.card_le_card (t := {2,n-2}) ?_)
+  · simpa using Finset.card_insert_le 2 ({n-2} : Finset ℕ)
+  intro k hk
+  obtain ⟨hki,hirr,hodd⟩ := Finset.mem_filter.mp hk
+  obtain ⟨hk1,hkn⟩ := Finset.mem_Icc.mp hki
+  by_contra hnot
+  have hpair : k≠2 ∧ k≠n-2 := by
+    simpa only [Finset.mem_insert,Finset.mem_singleton,not_or] using hnot
+  have he := even_factors (r-1) k (n-k) hm (by omega) (by omega)
+    (by omega) hpair.1 (by omega) hirr
+  have hf : F (ZMod 2) (r-1) k (n-k) = ∑ i ∈ Finset.range r, (U (ZMod 2) k (n-k))^i := by
+    simp [F,G,Polynomial.sum_comp,Nat.sub_add_cancel (show 1 ≤ r by omega)]
+  rw [hf] at he
+  obtain ⟨u,hu⟩ := he
+  obtain ⟨v,hv⟩ := hodd
+  omega
+
+end MersenneGeometricParity
+
+
+
+namespace MersenneGeometricParity
+open Polynomial Finset A335379
+
+theorem D_succ {R : Type*} [CommRing R] (m : ℕ) (A B : R) :
+    D (m+1) A B = B^(m+1) + (A+B)*D m A B := by
+  unfold D
+  rw [Finset.sum_range_succ']
+  simp only [pow_zero, one_mul, Nat.sub_zero]
+  rw [Finset.mul_sum]
+  conv_rhs => rw [add_comm]
+  congr 1
+  apply Finset.sum_congr rfl
+  intro i hi
+  rw [Nat.add_sub_add_right, pow_succ]
+  ring
+
+theorem D_even_units {R : Type*} [CommRing R] (k : ℕ) (A B : R)
+    (hB : B^2=1) (hC : (A+B)^2=1) :
+    D (2*k) A B = 1 + (k : R)*(1+(A+B)*B) := by
+  induction k with
+  | zero => simp [D]
+  | succ k ih =>
+    rw [show 2*(k+1)=2*k+1+1 by omega, D_succ, D_succ, ih]
+    have hp : B^(2*k)=1 := by rw [pow_mul,hB,one_pow]
+    rw [pow_succ, pow_succ, hp, one_mul]
+    push_cast
+    calc
+      _ = B^2 + (A+B)*B + (A+B)^2*(1+(k : R)*(1+(A+B)*B)) := by ring
+      _ = _ := by rw [hB,hC]; ring
+
+theorem D_zero_square {R : Type*} [CommRing R] (m : ℕ) (A B : R)
+    (hm : 0 < m) (hB : B^2=0) :
+    D m A B = (A+B)^m + (A+B)^(m-1)*B := by
+  unfold D
+  have hsplit : Finset.range (m+1) = insert m (insert (m-1) (Finset.range (m-1))) := by
+    ext i
+    simp only [Finset.mem_range, Finset.mem_insert]
+    omega
+  rw [hsplit, Finset.sum_insert (by simp; omega), Finset.sum_insert (by simp)]
+  have hz : ∑ i ∈ Finset.range (m-1), (A+B)^i*B^(m-i) = 0 := by
+    apply Finset.sum_eq_zero
+    intro i hi
+    have hi' : 2 ≤ m-i := by have := Finset.mem_range.mp hi; omega
+    rw [show m-i=2+(m-i-2) by omega,pow_add,hB,zero_mul,mul_zero]
+  rw [hz]
+  simp only [Nat.sub_self, pow_zero, mul_one, Nat.sub_sub_self (by omega : 1 ≤ m),
+    pow_one, add_zero]
+
+theorem sign_degree_even {R : Type*} [CommRing R] (k n : ℕ) (hk : 0 < k) (hn : 0 < n) :
+    (-1 : R)^((2*k*n)*(2*k*n-1)/2) = (-1 : R)^(k*n) := by
+  have hprod : (2*k*n-1)%2=1 := by
+    have hp : 0 < 2*k*n := Nat.mul_pos (Nat.mul_pos (by decide) hk) hn
+    have he : (2*k*n)%2=0 := by simp [Nat.mul_mod]
+    omega
+  have hd : (2*k*n)*(2*k*n-1)/2 = (k*n)*(2*k*n-1) := by
+    rw [show (2*k*n)*(2*k*n-1) = ((k*n)*(2*k*n-1))*2 by ring,
+      Nat.mul_div_cancel]
+    norm_num
+  rw [neg_one_pow_eq_pow_mod_two,hd,Nat.mul_mod,hprod,mul_one,Nat.mod_mod,
+    ← neg_one_pow_eq_pow_mod_two]
+
+theorem critical_odd_sum (a b : ℕ) (ha : 0 < a) (hb : 0 < b) (hn : Odd (a+b)) :
+    (-1 : ZMod 8)^a * (a : ZMod 8)^a * (b : ZMod 8)^b =
+      if a=2 ∨ b=2 then 4 else 0 := by
+  have hfour : ∀ x : ZMod 8, x^2=1 → 4*x=4 := by decide
+  have hnegfour : ∀ x : ZMod 8, x^2=1 → -x*4=4 := by decide
+  by_cases hea : Even a
+  · have hob : Odd b := (Nat.odd_add'.mp hn).mpr hea
+    have hb2 : b≠2 := by have := Nat.odd_iff.mp hob; omega
+    by_cases ha2 : a=2
+    · subst a
+      simp only [ite_true, true_or, OfNat.ofNat_ne_zero, pow_two, neg_one_sq, one_mul]
+      norm_num only [Nat.cast_ofNat]
+      exact hfour _ (sq_pow_of_sq_one (odd_square_eight b hob) b)
+    · rw [even_power_eight a hea (by have := Nat.even_iff.mp hea; omega),mul_zero,zero_mul,
+        if_neg (by tauto)]
+  · have hoa : Odd a := Nat.not_even_iff_odd.mp hea
+    have heb : Even b := (Nat.odd_add.mp hn).mp hoa
+    have ha2 : a≠2 := by have := Nat.odd_iff.mp hoa; omega
+    by_cases hb2 : b=2
+    · subst b
+      rw [if_pos (Or.inr rfl),hoa.neg_one_pow]
+      norm_num only [Nat.cast_ofNat, pow_two, neg_one_mul]
+      exact hnegfour _ (sq_pow_of_sq_one (odd_square_eight a hoa) a)
+    · rw [even_power_eight b heb (by have := Nat.even_iff.mp heb; omega),mul_zero,
+        if_neg (by tauto)]
+
+theorem full_residue (k a b : ℕ) (hk : 0 < k) (ha : 0 < a) (hb : 0 < b)
+    (hne : ¬(Even a ∧ Even b)) :
+    (Swan.integralDisc (F ℤ (2*k) a b) : ZMod 8) =
+      if a+b=2 then 5 else if Even (a+b) then 1 else
+        (-1 : ZMod 8)^k * (1+(k : ZMod 8)*(2+if a=2 ∨ b=2 then 4 else 0)) := by
+  have hsum : 0 < a+b := by omega
+  have he : Even (2*k) := even_two_mul k
+  have hpref : (2*k+1 : ZMod 8)^((2*k)*(a+b)-2)=1 := by
+    apply even_power_of_square_one _ _ (exponent_even (2*k) (a+b) he)
+    exact_mod_cast odd_square_eight (2*k+1) (odd_two_mul_add_one k)
+  rw [F_integralDisc (2*k) a b (by omega) he ha hb]
+  simp only [D, Int.cast_mul, Int.cast_pow, Int.cast_neg, Int.cast_one, Int.cast_natCast,
+    Int.cast_sum, Int.cast_add, Nat.cast_mul, Nat.cast_ofNat]
+  change (-1 : ZMod 8)^((2*k*(a+b))*(2*k*(a+b)-1)/2) *
+    (2*k+1)^((2*k)*(a+b)-2) *
+    D (2*k) ((-1 : ZMod 8)^a*(a : ZMod 8)^a*(b : ZMod 8)^b)
+      ((a+b : ZMod 8)^(a+b)) = _
+  rw [hpref, mul_one,sign_degree_even k (a+b) hk hsum]
+  by_cases hn2 : a+b=2
+  · have ha1 : a=1 := by omega
+    have hb1 : b=1 := by omega
+    subst a; subst b
+    rw [show (-1 : ZMod 8)^(k*(1+1))=1 by
+      exact (Even.mul_left (by decide : Even (1+1)) k).neg_one_pow,one_mul]
+    norm_num only [Nat.cast_one, pow_one, mul_one, Nat.reduceAdd, Nat.one_add, ite_true]
+    have hp3 : (3 : ZMod 8)^(2*k)=1 := by
+      rw [pow_mul, show (3 : ZMod 8)^2=1 by decide,one_pow]
+    have hp3odd : (3 : ZMod 8)^(2*k-1)=3 := by
+      have h : 2*k-1=2*(k-1)+1 := by omega
+      rw [h,pow_succ,pow_mul,show (3 : ZMod 8)^2=1 by decide,one_pow,one_mul]
+    rw [D_zero_square (2*k) (-1 : ZMod 8) 4 (by omega) (by decide)]
+    norm_num only [show (-1+4 : ZMod 8)=3 by decide]
+    rw [hp3,hp3odd]
+    decide
+  · rw [if_neg hn2]
+    by_cases hn : Even (a+b)
+    · rw [if_pos hn]
+      have hoa : Odd a := Nat.not_even_iff_odd.mp (fun hea ↦
+        hne ⟨hea,(Nat.even_add.mp hn).mp hea⟩)
+      have hob : Odd b := by
+        apply Nat.odd_iff.mpr
+        have := Nat.odd_iff.mp hoa
+        have := Nat.even_iff.mp hn
+        omega
+      have hz := even_power_eight (a+b) hn (by omega)
+      have hA : ((-1 : ZMod 8)^a * (a : ZMod 8)^a * (b : ZMod 8)^b)^2=1 := by
+        rw [mul_pow,mul_pow,sq_pow_of_sq_one (by norm_num : (-1 : ZMod 8)^2=1) a,
+          sq_pow_of_sq_one (odd_square_eight a hoa) a,
+          sq_pow_of_sq_one (odd_square_eight b hob) b]
+        simp
+      rw [show (a+b : ZMod 8)^(a+b)=0 by simpa only [Nat.cast_add] using hz,
+        D_zero_right, (hn.mul_left k).neg_one_pow,one_mul]
+      exact even_power_of_square_one hA (2*k) he
+    · rw [if_neg hn]
+      have ho : Odd (a+b) := Nat.not_even_iff_odd.mp hn
+      rw [critical_odd_sum a b ha hb ho, pow_mul, pow_right_comm, ho.neg_one_pow]
+      have hB : ((a+b : ZMod 8)^(a+b))^2=1 := by
+        simpa only [Nat.cast_add] using sq_pow_of_sq_one (odd_square_eight (a+b) ho) (a+b)
+      split_ifs with hh
+      · have hC : (4+(a+b : ZMod 8)^(a+b))^2=1 := by
+          exact (by decide : ∀ x : ZMod 8, x^2=1 → (4+x)^2=1) _ hB
+        rw [D_even_units k 4 _ hB hC]
+        have hc : (4+(a+b : ZMod 8)^(a+b))*(a+b : ZMod 8)^(a+b)=5 :=
+          (by decide : ∀ x : ZMod 8, x^2=1 → (4+x)*x=5) _ hB
+        rw [hc]
+        norm_num
+      · rw [D_even_units k 0 _ hB (by simpa using hB)]
+        rw [zero_add, ← pow_two,hB]
+        norm_num
+
+def oddCondition (k a b : ℕ) : Prop := a+b=2 ∨ (Odd (a+b) ∧
+  ((k%4=1 ∧ ¬(a=2 ∨ b=2)) ∨ k%4=2 ∨ (k%4=3 ∧ (a=2 ∨ b=2))))
+
+open Classical in
+theorem residue_classification (k a b : ℕ) (hk : 0 < k) (ha : 0 < a) (hb : 0 < b)
+    (hne : ¬(Even a ∧ Even b)) :
+    (Swan.integralDisc (F ℤ (2*k) a b) : ZMod 8) =
+      if oddCondition k a b then 5 else 1 := by
+  classical
+  rw [full_residue k a b hk ha hb hne]
+  by_cases hn2 : a+b=2
+  · simp [oddCondition,hn2]
+  · rw [if_neg hn2]
+    by_cases hn : Even (a+b)
+    · have ho : ¬Odd (a+b) := Nat.not_odd_iff_even.mpr hn
+      simp [oddCondition,hn2,hn,ho]
+    · have ho : Odd (a+b) := Nat.not_even_iff_odd.mp hn
+      rw [if_neg hn]
+      have hpow : (-1 : ZMod 8)^k = (-1 : ZMod 8)^(k%8) := by
+        rw [neg_one_pow_eq_pow_mod_two, neg_one_pow_eq_pow_mod_two (n := k%8)]
+        congr 1
+        omega
+      have hcast : (k : ZMod 8) = ((k%8 : ℕ) : ZMod 8) :=
+        (ZMod.natCast_eq_natCast_iff' _ _ _).mpr (by omega)
+      rw [hpow,hcast]
+      have hmod : k%4=(k%8)%4 := by omega
+      have hk8 := Nat.mod_lt k (by decide : (0 : ℕ)<8)
+      by_cases hex : a=2 ∨ b=2 <;>
+        interval_cases hh : k%8 <;>
+          norm_num [oddCondition,hn2,ho,hex,hmod,hh] <;> decide
+
+theorem full_parity (k a b : ℕ) (hk : 0 < k) (ha : 0 < a) (hb : 0 < b)
+    (hne : ¬(Even a ∧ Even b)) :
+    Odd (omega (F (ZMod 2) (2*k) a b)) ↔ oddCondition k a b := by
+  classical
+  have hmonic := F_monic ℤ (2*k) a b (by omega)
+  have hdegree : Even (F ℤ (2*k) a b).natDegree := by
+    rw [F_degree]
+    exact (even_two_mul k).mul_right (a+b)
+  have hr : ((2*k : ℕ) : ZMod 2)+1=1 := by
+    simp only [Nat.cast_mul,Nat.cast_ofNat,show (2 : ZMod 2)=0 by decide,zero_mul,zero_add]
+  have h0 : ((F ℤ (2*k) a b).map (Int.castRingHom (ZMod 2))).eval 0 ≠ 0 := by
+    rw [F_map,F_eval_zero (ZMod 2) (2*k) a b ha,hr]
+    exact one_ne_zero
+  have h1 : ((F ℤ (2*k) a b).map (Int.castRingHom (ZMod 2))).eval 1 ≠ 0 := by
+    rw [F_map,← show (-1 : ZMod 2)=1 by decide,F_eval_neg_one (ZMod 2) (2*k) a b hb,hr]
+    exact one_ne_zero
+  have hd := residue_classification k a b hk ha hb hne
+  by_cases hc : oddCondition k a b
+  · rw [if_pos hc] at hd
+    have hmod : Swan.integralDisc (F ℤ (2*k) a b)%8=5 := by
+      have hh := (ZMod.intCast_eq_intCast_iff' (Swan.integralDisc (F ℤ (2*k) a b)) 5 8).mp hd
+      simpa using hh
+    have hh := Swan.swan_odd_no_linear_factors _ hmonic hdegree hmod h0 h1
+    have hodd : Odd (omega (F (ZMod 2) (2*k) a b)) := by simpa only [omega,F_map] using hh
+    exact iff_of_true hodd hc
+  · rw [if_neg hc] at hd
+    have hmod : Swan.integralDisc (F ℤ (2*k) a b)%8=1 := by
+      have hh := (ZMod.intCast_eq_intCast_iff' (Swan.integralDisc (F ℤ (2*k) a b)) 1 8).mp hd
+      simpa using hh
+    have hh := Swan.swan_no_linear_factors _ hmonic hdegree hmod h0 h1
+    have heven : Even (omega (F (ZMod 2) (2*k) a b)) := by simpa only [omega,F_map] using hh
+    exact iff_of_false (Nat.not_odd_iff_even.mpr heven) hc
+
+theorem geometric_squarefree (k a b : ℕ) (hk : 0 < k) (ha : 0 < a) (hb : 0 < b)
+    (hne : ¬(Even a ∧ Even b)) : Squarefree (F (ZMod 2) (2*k) a b) := by
+  classical
+  have hd := residue_classification k a b hk ha hb hne
+  have hmod : Swan.integralDisc (F ℤ (2*k) a b)%8=1 ∨
+      Swan.integralDisc (F ℤ (2*k) a b)%8=5 := by
+    by_cases hc : oddCondition k a b
+    · rw [if_pos hc] at hd
+      right
+      have hh := (ZMod.intCast_eq_intCast_iff' (Swan.integralDisc (F ℤ (2*k) a b)) 5 8).mp hd
+      simpa using hh
+    · rw [if_neg hc] at hd
+      left
+      have hh := (ZMod.intCast_eq_intCast_iff' (Swan.integralDisc (F ℤ (2*k) a b)) 1 8).mp hd
+      simpa using hh
+  have hh := Swan.squarefree_of_discriminant_residue (F ℤ (2*k) a b)
+    (F_monic ℤ (2*k) a b (by omega)) hmod
+  simpa only [F_map] using hh
+
+def oddCountCondition (r a b : ℕ) : Prop := a+b=2 ∨ (Odd (a+b) ∧
+  ((r%8=3 ∧ ¬(a=2 ∨ b=2)) ∨ r%8=5 ∨ (r%8=7 ∧ (a=2 ∨ b=2))))
+
+/-- Complete factor-count parity for every odd geometric sum, with squarefreeness. -/
+theorem full_geometric_parity (r a b : ℕ) (hr : Odd r) (hr3 : 3 ≤ r)
+    (ha : 0 < a) (hb : 0 < b) (hne : ¬(Even a ∧ Even b)) :
+    Squarefree (∑ i ∈ Finset.range r, (U (ZMod 2) a b)^i) ∧
+      (Odd (omega (∑ i ∈ Finset.range r, (U (ZMod 2) a b)^i)) ↔
+        oddCountCondition r a b) := by
+  have hrodd := Nat.odd_iff.mp hr
+  have hk : 0 < r/2 := by omega
+  have heq : 2*(r/2)+1=r := by omega
+  have hf : F (ZMod 2) (2*(r/2)) a b = ∑ i ∈ Finset.range r, (U (ZMod 2) a b)^i := by
+    simp [F,G,Polynomial.sum_comp,heq]
+  rw [← hf]
+  refine ⟨geometric_squarefree (r/2) a b hk ha hb hne, ?_⟩
+  rw [full_parity (r/2) a b hk ha hb hne]
+  have hmod : r%8=2*((r/2)%4)+1 := by omega
+  have h1 : r/2%4=1 ↔ r%8=3 := by omega
+  have h2 : r/2%4=2 ↔ r%8=5 := by omega
+  have h3 : r/2%4=3 ↔ r%8=7 := by omega
+  simp only [oddCondition,oddCountCondition,h1,h2,h3]
+
+end MersenneGeometricParity
+
+
+open OMA.S_oeis_a335379 A335379 in
+theorem OMA.solution : type_of% @OMA.S_oeis_a335379.main := by
   classical
   intro n hn
   by_cases htwo : n = 2
@@ -1090,13 +1610,16 @@ theorem bound : ∀ n : ℕ, 2 ≤ n → a n ≤ 2 := by
   have hb2 : n-k ≠ 2 := by
     have hh : k ≠ n-2 := hpair.2
     omega
-  have he := even_omega_unless_exponents_two k (n-k) hkpos hbpos
-    (by omega) hk2 hb2 (by simpa only [M, T] using hirr)
+  have he := MersenneGeometricParity.even_factors 6 k (n-k) (by decide) hkpos hbpos
+    (by omega) hk2 hb2 (by simpa only [M, MersenneGeometricParity.U, T] using hirr)
+  have hf : MersenneGeometricParity.F (ZMod 2) 6 k (n-k) =
+      phi7 (T (ZMod 2) k (n-k)+1) := by
+    simp [MersenneGeometricParity.F, MersenneGeometricParity.G,
+      MersenneGeometricParity.U, phi7, Polynomial.sum_comp]
+  rw [hf] at he
+  change Even (omega (phi7 (T (ZMod 2) k (n-k)+1))) at he
   have ho : Odd (omega (phi7 (T (ZMod 2) k (n-k)+1))) := by simpa only [M, T] using hodd
   obtain ⟨r, hr⟩ := he
   obtain ⟨s, hs⟩ := ho
   omega
 
-end A335379
-
-theorem OMA.solution : type_of% @OMA.S_oeis_a335379.main := A335379.bound
